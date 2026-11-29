@@ -54,6 +54,10 @@ pub trait SkillProvider: Send + Sync {
     /// Download `archive_url` and extract each target into its destination.
     /// `archive_url` is opaque to callers — only the provider that produced it
     /// knows how to fetch it.
+    ///
+    /// If some targets are absent from the archive, returns
+    /// [`SkillsError::PathNotFound`] listing only the missing target paths
+    /// after extracting all targets that were present.
     fn fetch_and_extract(&self, archive_url: &str, targets: &[ExtractTarget]) -> SkillsResult<()>;
 
     /// Reconstruct the archive URL from a stored [`SkillEntry`] for sync.
@@ -74,10 +78,18 @@ impl ProviderRegistry {
     /// Return the first provider whose [`SkillProvider::handles`] returns `true`
     /// for `url`, or [`SkillsError::UnsupportedProvider`] if none match.
     pub fn get(&self, url: &str) -> SkillsResult<&dyn SkillProvider> {
+        self.get_indexed(url).map(|(_, provider)| provider)
+    }
+
+    /// Like [`Self::get`], also returning the provider's index in this registry
+    /// so callers can group work by provider identity without comparing trait
+    /// object pointers.
+    pub fn get_indexed(&self, url: &str) -> SkillsResult<(usize, &dyn SkillProvider)> {
         self.providers
             .iter()
-            .find(|p| p.handles(url))
-            .map(Box::as_ref)
+            .enumerate()
+            .find(|(_, p)| p.handles(url))
+            .map(|(idx, p)| (idx, p.as_ref()))
             .ok_or_else(|| SkillsError::UnsupportedProvider(url.to_string()))
     }
 }
